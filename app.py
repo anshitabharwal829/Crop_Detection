@@ -1,321 +1,265 @@
-import streamlit as st
+"""Streamlit UI for the Crop & Fertilizer Recommendation System."""
 import pandas as pd
-import numpy as np
-import joblib
+import streamlit as st
 
-# Streamlit App Setup
+import ml
+import storage
+
 st.set_page_config(page_title="Crop & Fertilizer Recommendation", page_icon="🌾", layout="wide")
 
-# CSS Theme
-st.markdown("""
-    <style>
-    /* Main background */
-    [data-testid="stAppViewContainer"] > div:first-child {
-        background: linear-gradient(to bottom right, #E8F5E9, #F5F6E1) !important;
-    }
-    .stApp {
-        background: linear-gradient(to bottom right, #E8F5E9, #F5F6E1) !important;
-    }
-    /* Sidebar */
-    [data-testid="stSidebar"] {
-        background-color: #43A047;
-        color: #FFFFFF;
-        border-right: 2px solid #2E7D32;
-    }
-    /* Header styling */
-    h1 {
-        color: #1B5E20;
-        font-family: 'Georgia', serif;
-        text-shadow: 1px 1px 2px #A5D6A7;
-    }
-    h2 {
-        color: #388E3C;
-        font-family: 'Arial', sans-serif;
-    }
-    /* Input labels */
-    .stTextInput label, .stNumberInput label, .stSelectbox label {
-        color: #5D4037;
-        font-weight: bold;
-        font-family: 'Verdana', sans-serif;
-    }
-    /* Button styling */
-    .stButton>button {
-        background-color: #66BB6A;
-        color: white;
-        border-radius: 8px;
-        border: none;
-        padding: 10px 20px;
-        box-shadow: 2px 2px 4px rgba(0, 0, 0, 0.2);
-        transition: all 0.3s ease;
-    }
-    .stButton>button:hover {
-        background-color: #4CAF50;
-        box-shadow: 4px 4px 8px rgba(0, 0, 0, 0.3);
-    }
-    /* Success/Error message */
-    div[data-testid="stMarkdownContainer"] > .stSuccess {
-        background-color: #DCEDC8;
-        color: #1B5E20;
-        border: 2px dashed #81C784;
-        border-radius: 8px;
-        padding: 10px;
-    }
-    div[data-testid="stMarkdownContainer"] > .stError {
-        background-color: #FFCDD2;
-        color: #B71C1C;
-        border: 2px dashed #EF5350;
-        border-radius: 8px;
-        padding: 10px;
-    }
-    /* Input boxes */
-    .stTextInput input, .stNumberInput input, .stSelectbox div[data-baseweb="select"] {
-        background-color: #FFFDE7;
-        border: 1px solid #AED581;
-        border-radius: 5px;
-    }
-    /* Ensure content area is transparent */
-    [data-testid="stVerticalBlock"] {
-        background: transparent !important;
-    }
-    </style>
-""", unsafe_allow_html=True)
+# column -> (label, widget minimum, widget maximum, default, step)
+CROP_INPUTS = {
+    "N": ("Nitrogen (N)", 0, 200, 50, 1),
+    "P": ("Phosphorus (P)", 0, 200, 50, 1),
+    "K": ("Potassium (K)", 0, 250, 50, 1),
+    "temperature": ("Temperature (°C)", 0.0, 50.0, 25.0, 0.1),
+    "humidity": ("Humidity (%)", 0.0, 100.0, 70.0, 0.1),
+    "ph": ("Soil pH", 0.0, 14.0, 6.5, 0.1),
+    "rainfall": ("Rainfall (mm)", 0.0, 500.0, 100.0, 0.1),
+}
+FERT_INPUTS = {
+    "Temparature": ("Temperature (°C)", 0, 50, 30, 1),
+    "Humidity": ("Humidity (%)", 0, 100, 60, 1),
+    "Moisture": ("Soil moisture (%)", 0, 100, 40, 1),
+    "Nitrogen": ("Nitrogen", 0, 100, 15, 1),
+    "Potassium": ("Potassium", 0, 100, 5, 1),
+    "Phosphorous": ("Phosphorus", 0, 100, 18, 1),
+}
+# name -> (full name, (N, P2O5, K2O) percent, description)
+FERTILIZERS = {
+    "Urea": ("Urea (Carbamide)", (46, 0, 0), "High-nitrogen fertilizer that promotes leaf and stem growth."),
+    "DAP": ("Diammonium Phosphate", (18, 46, 0), "Rich in phosphorus; supports root development and early growth."),
+    "14-35-14": ("NPK 14-35-14", (14, 35, 14), "Phosphorus-heavy blend that supports flowering and fruiting."),
+    "28-28": ("NPK 28-28-0", (28, 28, 0), "Equal nitrogen and phosphorus for vegetative growth and roots."),
+    "17-17-17": ("NPK 17-17-17", (17, 17, 17), "Fully balanced blend suited to all growth stages."),
+    "20-20": ("NPK 20-20-0", (20, 20, 0), "Balanced nitrogen and phosphorus for early growth."),
+    "10-26-26": ("NPK 10-26-26", (10, 26, 26), "Low nitrogen, high phosphorus and potassium for flowering and fruiting."),
+}
 
-# Session State for Login
-if 'users' not in st.session_state:
-    st.session_state.users = {"admin": "123"}
-if 'logged_in' not in st.session_state:
-    st.session_state.logged_in = False
 
-# Sidebar Navigation
-st.sidebar.header("Navigation")
-if not st.session_state.logged_in:
-    page = st.sidebar.radio("Go to", ["Login", "Sign Up"])
-else:
-    page = st.sidebar.radio("Go to", ["Home", "Logout"])
+@st.cache_data
+def data(task):
+    return ml.load_data(task)
 
-# Login Page
-if page == "Login" and not st.session_state.logged_in:
-    st.title("🌾 Login to Your Account")
-    st.markdown("Enter your credentials below to access the recommendation system.", unsafe_allow_html=True)
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        username = st.text_input("Username")
-        password = st.text_input("Password", type="password")
-        
-        if st.button("Login"):
-            if username in st.session_state.users and st.session_state.users[username] == password:
-                st.success("Login successful! Welcome, {}".format(username))
-                st.session_state.logged_in = True
+@st.cache_resource(show_spinner="Preparing the model (the first run trains it, about a minute)…")
+def model(task):
+    return ml.load_model(task)
+
+
+def csv_download(df, filename, label="Download CSV"):
+    st.download_button(label, df.to_csv(index=False).encode(), filename, "text/csv")
+
+
+def number_inputs(spec, prefix):
+    columns = st.columns(3)
+    return {
+        name: columns[i % 3].number_input(label, low, high, default, step, key=f"{prefix}_{name}")
+        for i, (name, (label, low, high, default, step)) in enumerate(spec.items())
+    }
+
+
+def run_prediction(task, row):
+    """Predict, record in history and keep the result across reruns."""
+    top = ml.top_predictions(model(task), row)
+    storage.add_history(st.session_state.user, task, row, top[0][0], round(top[0][1], 3))
+    st.session_state[f"{task}_result"] = {"row": row, "top": top}
+
+
+def show_ranking(task, result, spec):
+    for name, low, high in ml.out_of_range(data(task), result["row"], spec):
+        st.warning(f"{spec[name][0]} is outside the training data ({low:g} to {high:g}), "
+                   "so treat this recommendation with caution.")
+    st.caption("Model scores for the top matches (not a guarantee of field results):")
+    for label, prob in result["top"]:
+        st.progress(prob, text=f"{label.title()}: {prob:.0%}")
+
+
+def auth_page():
+    st.title("🌾 Crop & Fertilizer Recommendation")
+    st.write("Log in or create an account to get recommendations and keep your history.")
+    login, signup = st.tabs(["Login", "Sign Up"])
+    with login, st.form("login"):
+        username = st.text_input("Username", key="login_user")
+        password = st.text_input("Password", type="password", key="login_pass")
+        if st.form_submit_button("Login", type="primary"):
+            user = storage.authenticate(username.strip(), password)
+            if user:
+                st.session_state.user = user
                 st.rerun()
+            st.error("Invalid username or password.")
+    with signup, st.form("signup"):
+        username = st.text_input("New username", key="new_user")
+        password = st.text_input("New password", type="password", key="new_pass",
+                                 help=f"At least {storage.MIN_PASSWORD} characters")
+        confirm = st.text_input("Confirm password", type="password", key="confirm_pass")
+        if st.form_submit_button("Create account"):
+            error = ("Passwords do not match." if password != confirm
+                     else storage.create_user(username.strip(), password))
+            if error:
+                st.error(error)
             else:
-                st.error("Invalid username or password!")
-    
-    st.markdown("New user? Switch to **Sign Up** from the sidebar.", unsafe_allow_html=True)
+                st.success("Account created. You can log in now.")
 
-# Sign Up Page
-elif page == "Sign Up" and not st.session_state.logged_in:
-    st.title("🌾 Sign Up for an Account")
-    st.markdown("Create a new account to start using the recommendation system.", unsafe_allow_html=True)
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        new_username = st.text_input("New Username")
-        new_password = st.text_input("New Password", type="password")
-        confirm_password = st.text_input("Confirm Password", type="password")
-        
-        if st.button("Sign Up"):
-            if new_username in st.session_state.users:
-                st.error("Username already exists! Try a different one.")
-            elif new_password != confirm_password:
-                st.error("Passwords do not match!")
-            elif not new_username or not new_password:
-                st.error("Please fill in all fields!")
-            else:
-                st.session_state.users[new_username] = new_password
-                st.success("Sign up successful! Please go to Login page.")
-    
-    st.markdown("Already have an account? Switch to **Login** from the sidebar.", unsafe_allow_html=True)
+def crop_page():
+    st.header("🌱 Crop Recommendation")
+    row = number_inputs(CROP_INPUTS, "crop")
+    if st.button("Recommend Crop", type="primary"):
+        run_prediction("crop", row)
 
-# Logout
-elif page == "Logout" and st.session_state.logged_in:
-    st.session_state.logged_in = False
-    st.success("Logged out successfully!")
-    st.rerun()
+    result = st.session_state.get("crop_result")
+    if not result:
+        return
+    best = result["top"][0][0]
+    st.success(f"Recommended crop: **{best.title()}**")
+    show_ranking("crop", result, CROP_INPUTS)
 
-# Main App
-elif page == "Home" and st.session_state.logged_in:
-    # Load the pre-trained models and scalers
-    crop_model = joblib.load('crop_recommendation_model.pkl')
-    fert_model = joblib.load('fertilizer_recommendation_model.pkl')
-    scaler_crop = joblib.load('scaler_crop.pkl')
-    scaler_fert = joblib.load('scaler.pkl')
+    st.subheader("How your conditions compare")
+    choice = st.selectbox("Compare with", [label for label, _ in result["top"]],
+                          format_func=str.title)
+    rows = data("crop").query("label == @choice")
+    table = []
+    for name, (label, *_) in CROP_INPUTS.items():
+        low, high = rows[name].quantile([0.05, 0.95])
+        value = result["row"][name]
+        status = "Below range" if value < low else "Above range" if value > high else "Within range"
+        table.append({"Factor": label, "Your value": round(float(value), 2),
+                      "Typical low": round(low, 2), "Typical high": round(high, 2), "Status": status})
+    st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch")
+    st.caption("Typical range = middle 90% of this crop's rows in the dataset.")
 
-    # Crop Dictionary
-    crop_dict = {
-        'rice': 0, 'maize': 1, 'chickpea': 2, 'kidneybeans': 3, 'mungbean': 4,
-        'blackgram': 5, 'lentil': 6, 'pomegranate': 7, 'banana': 8, 'mango': 9,
-        'grapes': 10, 'watermelon': 11, 'muskmelon': 12, 'apple': 13, 'orange': 14,
-        'papaya': 15, 'coconut': 16, 'cotton': 17, 'jute': 18, 'coffee': 19
-    }
 
-    # Crop Recommendation Function
-    def recommend_crop(N, P, K, temperature, humidity, ph, rainfall):
-        try:
-            # Prepare input
-            inputs = np.array([[N, P, K, temperature, humidity, ph, rainfall]])
-            columns = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall']
-            inputs_df = pd.DataFrame(inputs, columns=columns)
-            
-            # Scale input
-            inputs_scaled = scaler_crop.transform(inputs_df)
-            
-            # Predict
-            prediction = crop_model.predict(inputs_scaled)
-            predicted_crop = str(prediction[0])
-            
-            # Check if valid crop
-            if predicted_crop in crop_dict:
-                return predicted_crop
-            return 'Unknown'
-        except Exception as e:
-            return f'Error: {str(e)}'
+def fertilizer_page():
+    st.header("🧪 Fertilizer Recommendation")
+    reference = data("fertilizer")
+    left, right = st.columns(2)
+    soil = left.selectbox("Soil type", sorted(reference["Soil Type"].unique()))
+    crop = right.selectbox("Crop type", sorted(reference["Crop Type"].unique()))
+    row = number_inputs(FERT_INPUTS, "fert")
+    row.update({"Soil Type": soil, "Crop Type": crop})
+    if st.button("Recommend Fertilizer", type="primary"):
+        run_prediction("fertilizer", row)
 
-    # Fertilizer Recommendation Function
-    def recommend_fertilizer(Temperature, Humidity, Moisture, Soil_Type, Crop_Type, Nitrogen, Potassium, Phosphorous):
-        try:
-            features = np.array([[Temperature, Humidity, Moisture, Soil_Type, Crop_Type, Nitrogen, Potassium, Phosphorous]])
-            transformed_features = scaler_fert.transform(features)
-            prediction = fert_model.predict(transformed_features)
-            predicted_fertilizer = int(prediction[0])  # Numeric prediction
-            
-            fert_dict = {1: 'Urea', 2: 'DAP', 3: '14-35-14', 4: '28-28', 5: '17-17-17', 6: '20-20', 7: '10-26-26'}
-            fertilizer = fert_dict.get(predicted_fertilizer, 'Unknown')
-            
-            fertilizer_details = {
-                'Urea': {
-                    'full_name': 'Urea (Carbamide)',
-                    'npk': '46-0-0',
-                    'explanation': 'High-nitrogen fertilizer (46% Nitrogen). Used for crops needing nitrogen boost, like Paddy, Wheat, and Cotton. Promotes leaf and stem growth.'
-                },
-                'DAP': {
-                    'full_name': 'Diammonium Phosphate',
-                    'npk': '18-46-0',
-                    'explanation': 'Rich in Phosphorus (46%) and Nitrogen (18%). Ideal for root development and early growth. Suits crops like Sugarcane, Ground Nuts, and Pulses.'
-                },
-                '14-35-14': {
-                    'full_name': 'NPK 14-35-14',
-                    'npk': '14-35-14',
-                    'explanation': 'Balanced fertilizer with Nitrogen (14%), Phosphorus (35%), and Potassium (14%). Supports flowering and fruiting. Great for Cotton, Sugarcane, and Oil seeds.'
-                },
-                '28-28': {
-                    'full_name': 'NPK 28-28-0',
-                    'npk': '28-28-0',
-                    'explanation': 'Equal Nitrogen and Phosphorus (28% each), no Potassium. Boosts vegetative growth and root strength. Common for Paddy, Maize, and Ground Nuts.'
-                },
-                '17-17-17': {
-                    'full_name': 'NPK 17-17-17',
-                    'npk': '17-17-17',
-                    'explanation': 'Fully balanced fertilizer (17% each of N, P, K). Versatile for all growth stages. Used for Sugarcane, Cotton, and Barley.'
-                },
-                '20-20': {
-                    'full_name': 'NPK 20-20-0',
-                    'npk': '20-20-0',
-                    'explanation': 'Balanced Nitrogen and Phosphorus (20% each). Supports early growth and root development. Ideal for Millets, Pulses, and Oil seeds.'
-                },
-                '10-26-26': {
-                    'full_name': 'NPK 10-26-26',
-                    'npk': '10-26-26',
-                    'explanation': 'Balanced fertilizer with low Nitrogen (10%), high Phosphorus (26%), and Potassium (26%). Supports flowering and fruiting. Common for Pulses and Barley.'
-                }
-            }
-            
-            details = fertilizer_details.get(fertilizer, {
-                'full_name': fertilizer,
-                'npk': 'Unknown',
-                'explanation': 'No details available for this fertilizer.'
-            })
-            
-            return {
-                'name': fertilizer,
-                'full_name': details['full_name'],
-                'npk': details['npk'],
-                'explanation': details['explanation']
-            }
-        except Exception as e:
-            return {
-                'name': 'Error',
-                'full_name': 'Error',
-                'npk': 'N/A',
-                'explanation': f'Error in prediction: {str(e)}'
-            }
+    result = st.session_state.get("fertilizer_result")
+    if not result:
+        return
+    best = result["top"][0][0]
+    full_name, grade, description = FERTILIZERS[best]
+    st.success(f"Recommended fertilizer: **{best}**")
+    st.info(f"**{full_name}**, N-P-K {'-'.join(map(str, grade))}. {description}")
+    show_ranking("fertilizer", result, FERT_INPUTS)
 
-    # Title and Header
-    st.title("🌾 Crop & Fertilizer Recommendation System")
-    st.markdown("Get personalized crop and fertilizer recommendations based on your soil and environmental conditions!", unsafe_allow_html=True)
 
-    # Sidebar for Navigation within Main App
-    app_mode = st.sidebar.selectbox("Choose Recommendation Type", ["Crop Recommendation", "Fertilizer Recommendation"])
+def dosage_page():
+    st.header("⚖️ Dosage Calculator")
+    st.write("Enter the nutrient targets from your soil test or local agronomy advice.")
+    name = st.selectbox("Fertilizer", list(FERTILIZERS))
+    area = st.number_input("Field area (hectares)", 0.01, 10000.0, 1.0, 0.1)
+    columns = st.columns(3)
+    targets = [columns[i].number_input(f"{n} target (kg/ha)", 0.0, 500.0, d, 5.0)
+               for i, (n, d) in enumerate([("N", 60.0), ("P₂O₅", 40.0), ("K₂O", 20.0)])]
+    grade = FERTILIZERS[name][1]
+    result = ml.dosage(grade, targets, area)
+    if result is None:
+        st.warning(f"{name} supplies none of the nutrients you set a target for.")
+        return
+    product, supplied, shortfall = result
+    left, right = st.columns(2)
+    left.metric(f"{name} to apply", f"{product:,.1f} kg")
+    right.metric("50 kg bags", f"{product / 50:,.1f}")
+    st.dataframe(pd.DataFrame({
+        "Nutrient": ["N", "P₂O₅", "K₂O"],
+        "Needed (kg)": [round(t * area, 1) for t in targets],
+        "Supplied (kg)": [round(s, 1) for s in supplied],
+        "Still short (kg)": [round(s, 1) for s in shortfall],
+    }), hide_index=True, width="stretch")
+    st.caption("The amount is capped so no targeted nutrient is over-applied. "
+               "Cover any shortfall with another fertilizer.")
 
-    # Crop Recommendation Section
-    if app_mode == "Crop Recommendation":
-        st.header("Crop Recommendation")
-        st.write("Enter the soil and environmental details below to get the best crop suggestion.")
 
-        col1, col2 = st.columns(2)
-        with col1:
-            N = st.number_input("Nitrogen (N)", min_value=0, max_value=200, value=50)
-            P = st.number_input("Phosphorus (P)", min_value=0, max_value=200, value=50)
-            K = st.number_input("Potassium (K)", min_value=0, max_value=200, value=50)
-            temperature = st.number_input("Temperature (°C)", min_value=0.0, max_value=50.0, value=25.0, step=0.1)
-        with col2:
-            humidity = st.number_input("Humidity (%)", min_value=0.0, max_value=100.0, value=50.0, step=0.1)
-            ph = st.number_input("pH Value", min_value=0.0, max_value=14.0, value=6.5, step=0.1)
-            rainfall = st.number_input("Rainfall (mm)", min_value=0.0, max_value=500.0, value=100.0, step=0.1)
+def batch_page():
+    st.header("📂 Batch Prediction")
+    task = st.radio("Type", list(ml.TASKS), format_func=str.title, horizontal=True)
+    reference = data(task)
+    st.write("Upload a CSV with these columns: " + ", ".join(f"`{c}`" for c in ml.features(task)))
+    csv_download(reference[ml.features(task)].head(5), f"{task}_template.csv", "Download sample CSV")
+    upload = st.file_uploader("CSV file", type="csv", key=f"upload_{task}")
+    if not upload:
+        return
+    try:
+        clean = ml.validate_batch(task, pd.read_csv(upload), reference)
+    except (ValueError, UnicodeDecodeError) as error:  # pandas parse errors are ValueErrors
+        st.error(str(error))
+        return
+    result = ml.predict_batch(model(task), clean)
+    st.success(f"{len(result)} rows processed.")
+    st.dataframe(result, hide_index=True, width="stretch")
+    st.bar_chart(result["recommendation"].value_counts())
+    csv_download(result, f"{task}_predictions.csv", "Download results")
 
-        if st.button("Recommend Crop"):
-            crop = recommend_crop(N, P, K, temperature, humidity, ph, rainfall)
-            if crop.startswith('Error'):
-                st.error(crop)
-            else:
-                st.success(f"The recommended crop is: **{crop.capitalize()}**")
 
-    # Fertilizer Recommendation Section
-    elif app_mode == "Fertilizer Recommendation":
-        st.header("Fertilizer Recommendation")
-        st.write("Enter the details below to get the best fertilizer suggestion.")
+def history_page():
+    st.header("🕘 My History")
+    records = storage.get_history(st.session_state.user)
+    if not records:
+        st.info("No predictions yet.")
+        return
+    df = pd.DataFrame(records)
+    kind = st.selectbox("Show", ["All", *ml.TASKS], format_func=str.title)
+    if kind != "All":
+        df = df[df["Type"] == kind].dropna(axis=1, how="all")
+    st.dataframe(df, hide_index=True, width="stretch")
+    csv_download(df, "history.csv")
+    if st.checkbox("I want to delete all my history") and st.button("Delete history"):
+        storage.clear_history(st.session_state.user)
+        st.rerun()
 
-        col1, col2 = st.columns(2)
-        with col1:
-            Temperature = st.number_input("Temperature (°C)", min_value=0, max_value=50, value=25)
-            Humidity = st.number_input("Humidity (%)", min_value=0.0, max_value=100.0, value=50.0, step=0.1)
-            Moisture = st.number_input("Moisture (%)", min_value=0.0, max_value=100.0, value=40.0, step=0.1)
-            Soil_Type = st.selectbox("Soil Type", ["Sandy", "Loamy", "Black", "Red", "Clayey"])
-        with col2:
-            Crop_Type = st.selectbox("Crop Type", ["Maize", "Sugarcane", "Cotton", "Tobacco", "Paddy", "Barley", "Wheat", "Millets", "Oil seeds", "Pulses", "Ground Nuts"])
-            Nitrogen = st.number_input("Nitrogen", min_value=0, max_value=100, value=10)
-            Potassium = st.number_input("Potassium", min_value=0, max_value=100, value=10)
-            Phosphorous = st.number_input("Phosphorus", min_value=0, max_value=100, value=10)
 
-        soil_dict = {"Sandy": 4, "Loamy": 2, "Black": 0, "Red": 3, "Clayey": 1}
-        crop_dict_fert = {
-            "Maize": 3, "Sugarcane": 8, "Cotton": 1, "Tobacco": 9, "Paddy": 6,
-            "Barley": 0, "Wheat": 10, "Millets": 4, "Oil seeds": 5, "Pulses": 7, "Ground Nuts": 2
-        }
-        
-        if st.button("Recommend Fertilizer"):
-            soil_numeric = soil_dict[Soil_Type]
-            crop_numeric = crop_dict_fert[Crop_Type]
-            result = recommend_fertilizer(Temperature, Humidity, Moisture, soil_numeric, crop_numeric, Nitrogen, Potassium, Phosphorous)
-            
-            if result['name'] == 'Error':
-                st.error(result['explanation'])
-            else:
-                st.success(f"Recommended Fertilizer: **{result['name']}**")
-                st.info(f"**Full Name**: {result['full_name']}")
-                st.info(f"**NPK Ratio**: {result['npk']}")
-                st.write(f"**Details**: {result['explanation']}")
+def insights_page():
+    st.header("📊 Models & Data")
+    task = st.radio("Dataset", list(ml.TASKS), format_func=str.title, horizontal=True)
+    bundle, df = model(task), data(task)
+    target = ml.TASKS[task]["target"]
 
-# Footer
-st.markdown("---")
-st.markdown(" ", unsafe_allow_html=True)
+    st.subheader("Model comparison (5-fold cross-validation)")
+    scores = pd.DataFrame(bundle["scores"])
+    st.bar_chart(scores.set_index("Model")["Accuracy"], horizontal=True)
+    st.dataframe(scores, hide_index=True, width="stretch")
+    st.caption(f"Deployed model: {bundle['best']}. These scores describe this dataset only, "
+               "not accuracy on real farms.")
+
+    st.subheader("Feature importance")
+    st.bar_chart(pd.Series(bundle["importance"]), horizontal=True)
+    st.caption("How much accuracy drops when each input is shuffled.")
+
+    st.subheader("Dataset explorer")
+    st.write(f"{len(df):,} rows, {df[target].nunique()} classes")
+    column = st.selectbox("Average value per class", ml.TASKS[task]["numeric"])
+    st.bar_chart(df.groupby(target)[column].mean())
+    with st.expander("Raw data"):
+        st.dataframe(df, hide_index=True, width="stretch")
+
+
+PAGES = {
+    "Crop Recommendation": crop_page,
+    "Fertilizer Recommendation": fertilizer_page,
+    "Dosage Calculator": dosage_page,
+    "Batch Prediction": batch_page,
+    "My History": history_page,
+    "Models & Data": insights_page,
+}
+
+
+def logout():
+    st.session_state.clear()
+
+
+if "user" not in st.session_state:
+    auth_page()
+else:
+    st.sidebar.title("🌾 Navigation")
+    st.sidebar.write(f"Signed in as **{st.session_state.user}**")
+    page = st.sidebar.radio("Go to", list(PAGES))
+    st.sidebar.button("Logout", on_click=logout)
+    PAGES[page]()
